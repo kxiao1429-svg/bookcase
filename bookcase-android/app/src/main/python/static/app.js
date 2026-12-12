@@ -45,6 +45,8 @@
     bookId: null,
     locationsReady: false,
     allowSave: false,
+    restoring: false,
+    fontChanging: false,
   };
 
   const pdfState = { doc: null, book: null, page: 1, total: 0, saveTimer: null, renderToken: 0, suppressClick: false, swipe: null };
@@ -106,6 +108,14 @@
 
   function backAction() {
     // 给 APK 的返回手势用：关掉最上面一层，返回 true 表示已处理
+    if (!$('#idSheet').hidden) {
+      closeIdSheet();
+      return true;
+    }
+    if (!$('#progressSheet').hidden) {
+      closeProgressSheet();
+      return true;
+    }
     if (!$('#transferSheet').hidden) {
       closeTransfer();
       return true;
@@ -183,7 +193,8 @@
   function lockBody() {
     const open = !$('#detail').hidden || !$('#listSheet').hidden ||
       !$('#picker').hidden || !$('#newSheet').hidden || !$('#deleteSheet').hidden ||
-      !$('#pdfReader').hidden || !$('#confirmSheet').hidden || !$('#transferSheet').hidden || reader.active;
+      !$('#pdfReader').hidden || !$('#confirmSheet').hidden || !$('#transferSheet').hidden ||
+      !$('#idSheet').hidden || !$('#progressSheet').hidden || reader.active;
     document.body.style.overflow = open ? 'hidden' : '';
   }
 
@@ -568,6 +579,40 @@
     }
   }
 
+  function attachRendition(rendition, book) {
+    rendition.on('relocated', loc => {
+      if (!loc || !loc.start) return;
+      if (reader.restoring) return;
+      reader.lastCfi = loc.start.cfi || reader.lastCfi;
+      if (reader.locationsReady) reader.allowSave = true;
+      if (reader.allowSave) {
+        setReaderPct(currentPct(book, loc));
+        scheduleSave();
+      }
+      updateEpubBar(reader.lastCfi);
+    });
+  }
+
+  async function mountRendition(cfi) {
+    const book = reader.book;
+    const viewer = $('#viewer');
+    viewer.innerHTML = '';
+    const rendition = book.renderTo(viewer, {
+      width: '100%',
+      height: '100%',
+      flow: 'paginated',
+      spread: 'none',
+      allowScriptedContent: false,
+    });
+    reader.rendition = rendition;
+    rendition.themes.fontSize(reader.fontSize + '%');
+    applyReaderTheme();
+    rendition.themes.override('line-height', '1.75', false);
+    attachRendition(rendition, book);
+    await rendition.display(cfi || undefined);
+    addTapZones();
+  }
+
   async function openEpub(b) {
     if (reader.active) closeReader(false);
     $('#reader').hidden = false;
@@ -588,20 +633,7 @@
       const book = window.ePub(`/api/file/${b.id}`, { openAs: 'epub' });
       reader.book = book;
       await book.ready;
-      const rendition = book.renderTo(viewer, {
-        width: '100%',
-        height: '100%',
-        flow: 'paginated',
-        spread: 'none',
-        allowScriptedContent: false,
-      });
-      reader.rendition = rendition;
-
-      rendition.themes.fontSize(reader.fontSize + '%');
-      applyReaderTheme();
-      rendition.themes.override('line-height', '1.75', false);
-
-      await rendition.display(b.cfi || undefined);
+      await mountRendition(b.cfi || '');
 
       book.locations.generate(1200).then(() => {
         reader.locationsReady = true;
@@ -617,18 +649,6 @@
         console.warn('locations generate failed', err);
       });
 
-      rendition.on('relocated', loc => {
-        if (!loc || !loc.start) return;
-        reader.lastCfi = loc.start.cfi || reader.lastCfi;
-        if (reader.locationsReady) reader.allowSave = true;
-        if (reader.allowSave) {
-          setReaderPct(currentPct(book, loc));
-          scheduleSave();
-        }
-        updateEpubBar(reader.lastCfi);
-      });
-
-      addTapZones();
       if (!state.turnHintShown) {
         state.turnHintShown = true;
         toast('点左右两侧屏幕翻页', 1800);
@@ -650,6 +670,34 @@
     right.onclick = () => turn(1);
     viewer.appendChild(left);
     viewer.appendChild(right);
+  }
+
+  async function changeFontSize(delta) {
+    if (!reader.rendition || reader.fontChanging) return;
+    reader.fontChanging = true;
+    reader.fontSize = Math.max(70, Math.min(200, reader.fontSize + delta));
+    let cfi = reader.lastCfi;
+    try {
+      const loc = reader.rendition.currentLocation();
+      if (loc && loc.start && loc.start.cfi) cfi = loc.start.cfi;
+    } catch (_) { /* 忽略 */ }
+    reader.restoring = true;
+    try { reader.rendition.destroy(); } catch (_) { /* 忽略 */ }
+    reader.rendition = null;
+    $('#viewer').innerHTML = '';
+    await new Promise(r => setTimeout(r, 80));
+    try {
+      await mountRendition(cfi);
+      reader.lastCfi = cfi;
+      if (reader.book && reader.locationsReady) {
+        try { setReaderPct(reader.book.locations.percentageFromCfi(cfi) * 100); } catch (_) { /* 忽略 */ }
+      }
+      updateEpubBar(cfi);
+    } catch (e) {
+      toast(`字号调整失败：${e.message}`, 3000);
+    }
+    setTimeout(() => { reader.restoring = false; }, 300);
+    reader.fontChanging = false;
   }
 
   function currentPct(book, loc) {
@@ -836,6 +884,105 @@
     $('#lbNote').hidden = !l.note;
     $('#lbMeta').textContent = `${l.count} 本 · 平均 ${l.avgProgress}%` + (l.done ? ` · 读完 ${l.done}` : '');
     $('#lbBar').style.width = `${Math.min(100, l.avgProgress || 0)}%`;
+  }
+
+  async function loadUserId() {
+    try {
+      const d = await api('/api/user-id');
+      $('#userIdText').textContent = d.id;
+    } catch (_) {
+      $('#userIdText').textContent = '读取失败';
+    }
+  }
+
+  async function generateUserId() {
+    if (!(await uiConfirm('生成新的用户 ID？之前用旧 ID 导出的进度包将无法继承。', '生成'))) return;
+    try {
+      const d = await api('/api/user-id', { method: 'POST', body: JSON.stringify({ generate: true }) });
+      $('#userIdText').textContent = d.id;
+      toast('已生成新 ID');
+    } catch (e) { toast(`生成失败：${e.message}`); }
+  }
+
+  async function copyUserId() {
+    const id = $('#userIdText').textContent.trim();
+    if (!id || id === '读取中…' || id === '读取失败') return;
+    try { await navigator.clipboard.writeText(id); toast('ID 已复制'); }
+    catch (_) { toast('复制失败，请手动长按选择'); }
+  }
+
+  function openIdSheet() {
+    $('#idInput').value = $('#userIdText').textContent.trim();
+    $('#idSheet').hidden = false;
+    lockBody();
+  }
+
+  function closeIdSheet() {
+    $('#idSheet').hidden = true;
+    lockBody();
+  }
+
+  async function saveUserId() {
+    const id = $('#idInput').value.trim();
+    if (!id) return toast('先填一个 ID');
+    try {
+      const d = await api('/api/user-id', { method: 'POST', body: JSON.stringify({ id }) });
+      $('#userIdText').textContent = d.id;
+      closeIdSheet();
+      toast('ID 已保存');
+    } catch (e) { toast(`保存失败：${e.message}`); }
+  }
+
+  function openProgressSheet() {
+    const sel = $('#progressScope');
+    sel.innerHTML = '<option value="">全部书</option>' +
+      state.lists.map(l => `<option value="${l.id}">书单：${esc(l.name)}</option>`).join('');
+    if (state.listId) sel.value = String(state.listId);
+    $('#progressText').value = '';
+    $('#progressSheet').hidden = false;
+    lockBody();
+  }
+
+  function closeProgressSheet() {
+    $('#progressSheet').hidden = true;
+    lockBody();
+  }
+
+  async function exportProgress() {
+    try {
+      const lid = $('#progressScope').value;
+      const d = await api('/api/progress/export' + (lid ? `?list=${lid}` : ''));
+      $('#progressText').value = JSON.stringify(d, null, 2);
+      toast('已生成，点「复制」带走');
+    } catch (e) { toast(`导出失败：${e.message}`); }
+  }
+
+  async function copyProgress() {
+    const el = $('#progressText');
+    if (!el.value.trim()) return toast('先导出，或先粘贴内容');
+    el.select();
+    try { await navigator.clipboard.writeText(el.value); toast('已复制'); }
+    catch (_) {
+      try { document.execCommand('copy'); toast('已复制'); }
+      catch (e) { toast('复制失败，请手动长按选择'); }
+    }
+  }
+
+  async function importProgress() {
+    const raw = $('#progressText').value.trim();
+    if (!raw) return toast('先粘贴进度 JSON');
+    let data;
+    try { data = JSON.parse(raw); } catch (e) { return toast('JSON 格式不对'); }
+    try {
+      const r = await api('/api/progress/import', { method: 'POST', body: JSON.stringify({ data }) });
+      const parts = [];
+      if (r.idMatched) parts.push(`进度套用 ${r.applied} 本`);
+      else parts.push('ID 不一致，未套用进度');
+      if (r.missing) parts.push(`有 ${r.missing} 本没匹配到`);
+      toast(parts.join('；'), 4500);
+      loadBooks();
+      loadStats();
+    } catch (e) { toast(`导入失败：${e.message}`); }
   }
 
   function openTransfer() {
@@ -1477,7 +1624,14 @@
     if (btn) { btn.disabled = true; btn.textContent = '导入中…'; }
     try {
       const r = await api('/api/import', { method: 'POST', body: JSON.stringify({ path }) });
-      toast(`已导入 ${r.count} 本，正在扫描…`, 2800);
+      let extra = '';
+      const p = r.progress;
+      if (p) {
+        if (p.idMatched === false) extra = '；用户 ID 不一致，未套用进度';
+        else if (p.idMatched) extra = `；进度匹配 ${p.applied} 本${p.missing ? `，未匹配 ${p.missing} 本` : ''}`;
+        else if (p.error) extra = `；进度未导入：${p.error}`;
+      }
+      toast(`已导入 ${r.count} 本，正在扫描…${extra}`, 4200);
       $('#importList').innerHTML = '';
       startScanPoll();
     } catch (e) {
@@ -1754,6 +1908,17 @@
       if (l) openListEditor(l);
     };
     $('#lbClose').onclick = clearList;
+    $('#genIdBtn').onclick = generateUserId;
+    $('#copyIdBtn').onclick = copyUserId;
+    $('#editIdBtn').onclick = openIdSheet;
+    $('#idSaveBtn').onclick = saveUserId;
+    $('#idSheet').addEventListener('click', e => { if (e.target.dataset.closeId) closeIdSheet(); });
+    $('#exportProgressBtn').onclick = openProgressSheet;
+    $('#importProgressBtn').onclick = openProgressSheet;
+    $('#progressExport').onclick = exportProgress;
+    $('#progressCopy').onclick = copyProgress;
+    $('#progressImport').onclick = importProgress;
+    $('#progressSheet').addEventListener('click', e => { if (e.target.dataset.closeProgress) closeProgressSheet(); });
     $('#listTransferBtn').onclick = openTransfer;
     $('#transferExport').onclick = exportLists;
     $('#transferCopy').onclick = copyTransfer;
@@ -1880,14 +2045,8 @@
     $('#readerBack').onclick = () => closeReader(true);
     $('#prevPage').onclick = () => turn(-1);
     $('#nextPage').onclick = () => turn(1);
-    $('#fontMinus').onclick = () => {
-      reader.fontSize = Math.max(70, reader.fontSize - 10);
-      if (reader.rendition) reader.rendition.themes.fontSize(reader.fontSize + '%');
-    };
-    $('#fontPlus').onclick = () => {
-      reader.fontSize = Math.min(200, reader.fontSize + 10);
-      if (reader.rendition) reader.rendition.themes.fontSize(reader.fontSize + '%');
-    };
+    $('#fontMinus').onclick = () => changeFontSize(-10);
+    $('#fontPlus').onclick = () => changeFontSize(10);
     $('#themeBtn').onclick = () => {
       reader.dark = !reader.dark;
       applyReaderTheme();
@@ -1922,6 +2081,7 @@
     if (themeToggle) {
       themeToggle.onclick = () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
     }
+    loadUserId();
     if (window.pdfjsLib) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/vendor/pdf.worker.min.js';
     }

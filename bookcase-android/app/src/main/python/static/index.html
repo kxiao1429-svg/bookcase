@@ -9,7 +9,7 @@
 <link rel="manifest" href="/static/manifest.json">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <script>try{var t=localStorage.getItem('bookcase-theme')||'light';document.documentElement.dataset.theme=t;}catch(e){}</script>
-<link rel="stylesheet" href="/static/style.css?v=19">
+<link rel="stylesheet" href="/static/style.css?v=20">
 <link rel="stylesheet" href="/static/f1.css?v=1">
 </head>
 <body>
@@ -144,6 +144,21 @@
         <button id="findImportBtn" class="btn wide">查找书单包</button>
         <div id="importList" class="rootcheck"></div>
       </div>
+      <div class="settings-block">
+        <h3>用户 ID 与阅读进度</h3>
+        <p class="hint">换设备时把 ID 填成一样，带进度清单的书包才能继承进度；ID 不一致就按新书处理。</p>
+        <div class="idrow"><code id="userIdText">读取中…</code></div>
+        <div class="d-actions" style="margin-top:10px">
+          <button id="genIdBtn" class="btn small">生成新 ID</button>
+          <button id="copyIdBtn" class="btn small">复制</button>
+          <button id="editIdBtn" class="btn small">手动填写</button>
+        </div>
+        <div class="d-actions" style="margin-top:8px">
+          <button id="exportProgressBtn" class="btn">导出阅读进度</button>
+          <button id="importProgressBtn" class="btn">导入阅读进度</button>
+        </div>
+      </div>
+
       <div class="settings-block">
         <h3>外观</h3>
         <p class="hint">切换书库界面的日/夜配色；阅读器里的日/夜仍单独控制。</p>
@@ -308,6 +323,38 @@
   </div>
 </div>
 
+<div id="idSheet" class="sheet" hidden>
+  <div class="sheet-bg" data-close-id="1"></div>
+  <div class="sheet-panel">
+    <div class="grabber"></div>
+    <h3 class="sheet-title">手动填写用户 ID</h3>
+    <p class="c-note" style="margin:0 0 10px">格式 BC-XXXX-XXXX-XXXX-XXX，最后一段是校验位，必须和另一台设备一致。</p>
+    <input id="idInput" class="picker-search" placeholder="BC-XXXX-XXXX-XXXX-XXX" spellcheck="false" autocapitalize="characters">
+    <div class="d-actions">
+      <button id="idSaveBtn" class="btn primary">保存</button>
+      <button class="btn" data-close-id="1">取消</button>
+    </div>
+  </div>
+</div>
+
+<div id="progressSheet" class="sheet" hidden>
+  <div class="sheet-bg" data-close-progress="1"></div>
+  <div class="sheet-panel">
+    <div class="grabber"></div>
+    <h3 class="sheet-title">阅读进度迁移</h3>
+    <p class="c-note" style="margin:0 0 10px">导出的 JSON 里带着用户 ID 和每本书的进度；只有 ID 一致才会套用。</p>
+    <label class="c-note" style="display:block;margin:0 0 6px">导出范围</label>
+    <select id="progressScope" class="picker-search" style="margin-bottom:10px"></select>
+    <textarea id="progressText" class="transfer-text" placeholder="在这里粘贴进度 JSON…" spellcheck="false"></textarea>
+    <div class="d-actions">
+      <button id="progressExport" class="btn">导出到文本框</button>
+      <button id="progressCopy" class="btn">复制</button>
+      <button id="progressImport" class="btn primary">导入</button>
+      <button class="btn" data-close-progress="1">关闭</button>
+    </div>
+  </div>
+</div>
+
 <div id="transferSheet" class="sheet" hidden>
   <div class="sheet-bg" data-close-transfer="1"></div>
   <div class="sheet-panel">
@@ -343,6 +390,6 @@
 <script src="/static/vendor/jszip.min.js"></script>
 <script src="/static/vendor/epub.min.js"></script>
 <script src="/static/vendor/pdf.min.js"></script>
-<script src="/static/app.js?v=26"></script>
+<script src="/static/app.js?v=27"></script>
 </body>
 </html>

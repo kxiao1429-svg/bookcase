@@ -1155,3 +1155,17 @@ main {
 [data-theme="light"] .read-progress {
   background: rgba(255, 250, 241, .92);
 }
+
+/* 用户 ID */
+.idrow code {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .82rem;
+  letter-spacing: .04em;
+  word-break: break-all;
+}

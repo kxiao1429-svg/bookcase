@@ -11,7 +11,6 @@ import shutil
 import mimetypes
 import os
 import re
-import shutil
 import socketserver
 import sys
 import threading
@@ -22,11 +21,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import scan as lib
 import lists as listslib
+import userid as useridlib
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 PORT = 8765
-VERSION = "1.12.0"
+VERSION = "1.14.0"
 
 IMPORT_HOWTO = """这是「书库」分享出来的书单包。
 
@@ -34,6 +34,9 @@ IMPORT_HOWTO = """这是「书库」分享出来的书单包。
 1. 把 zip 放到手机 Download 目录（微信/QQ 点“保存到手机”也在这里）。
 2. 打开书库 → 设置 → 导入书单包 → 找到它 → 导入。
 3. 导入后会自动解压到 Download/书库导入/ 并开始扫描，书架刷新就能看到。
+
+包里的 bookcase-progress.json 是阅读进度清单：只有你和分享者的「用户 ID」一致时才会套用进度，
+ID 不同就按新书处理（设置 → 用户 ID 与阅读进度 里可以查看/填写）。
 
 没装书库也行：直接解压，把里面的 epub / pdf 放到任意目录用阅读器打开。
 书单.txt 是这份书单的书目清单。
@@ -54,6 +57,107 @@ SCAN_LOCK = threading.Lock()
 
 BOOK_SELECT = ("SELECT books.*, (SELECT group_concat(list_id) FROM list_books "
                "WHERE book_id=books.id) AS list_ids FROM books")
+
+
+def progress_payload(list_id=None):
+    """构造 bookcase-progress 阅读进度清单；本机还没有用户 ID 就现场生成一个。"""
+    conn = lib.connect()
+    try:
+        uid = useridlib.get_id(conn)
+        if not uid:
+            uid = useridlib.generate()
+            useridlib.set_id(conn, uid)
+            conn.commit()
+        sql = "SELECT b.* FROM books b"
+        params = []
+        if list_id:
+            sql += " JOIN list_books lb ON lb.book_id = b.id WHERE lb.list_id = ? AND b.junk=0"
+            params.append(int(list_id))
+        else:
+            sql += " WHERE b.junk=0"
+        sql += " ORDER BY b.title COLLATE NOCASE"
+        books = []
+        for b in conn.execute(sql, params):
+            books.append({
+                "hash": b["file_hash"] or "",
+                "title": b["title"] or "",
+                "author": b["author"] or "",
+                "format": b["format"] or "",
+                "progress": b["progress"] or 0,
+                "status": b["status"] or "unread",
+                "cfi": b["cfi"] or "",
+                "updatedAt": b["updated_at"] or 0,
+            })
+    finally:
+        conn.close()
+    return {
+        "format": "bookcase-progress", "version": 1,
+        "userId": uid, "exportedAt": time.time(),
+        "scope": ("list:%d" % int(list_id)) if list_id else "all",
+        "books": books,
+    }
+
+
+def apply_progress(data):
+    """把进度清单写回本机。返回 (结果, 错误)；ID 不一致时结果为 idMatched=False，且不改动任何书。"""
+    if not isinstance(data, dict) or data.get("format") != "bookcase-progress":
+        return None, "不是阅读进度包"
+    uid = useridlib.normalize(data.get("userId"))
+    if not useridlib.is_valid(uid):
+        return None, "进度包里的 ID 格式不对"
+    conn = lib.connect()
+    try:
+        local = useridlib.get_id(conn)
+        if not local:
+            return None, "本机还没有用户 ID，请先在设置里生成或填入"
+        if uid != local:
+            return {"idMatched": False, "applied": 0, "missing": 0,
+                    "message": "ID 不一致，按新书处理，没有套用进度"}, None
+
+        by_hash, by_ta, by_title = {}, {}, {}
+        for b in conn.execute("SELECT id, file_hash, title, author FROM books WHERE junk=0"):
+            if b["file_hash"]:
+                by_hash.setdefault(b["file_hash"], []).append(b["id"])
+            by_ta.setdefault((listslib._norm(b["title"]), listslib._norm(b["author"])), []).append(b["id"])
+            by_title.setdefault(listslib._norm(b["title"]), []).append(b["id"])
+
+        applied = missing = 0
+        miss_titles = []
+        for item in data.get("books") or []:
+            if not isinstance(item, dict):
+                continue
+            bid = None
+            h = item.get("hash") or ""
+            if h and h in by_hash:
+                bid = by_hash[h][0]
+            if bid is None:
+                ids = by_ta.get((listslib._norm(item.get("title")), listslib._norm(item.get("author"))), [])
+                if len(ids) == 1:
+                    bid = ids[0]
+            if bid is None:
+                ids = by_title.get(listslib._norm(item.get("title")), [])
+                if len(ids) == 1:
+                    bid = ids[0]
+            if bid is None:
+                missing += 1
+                miss_titles.append((item.get("title") or "")[:40])
+                continue
+            try:
+                progress = max(0, min(100, int(item.get("progress") or 0)))
+            except (TypeError, ValueError):
+                progress = 0
+            status = item.get("status") if item.get("status") in ("unread", "reading", "done") else "unread"
+            cfi = str(item.get("cfi") or "")[:500]
+            conn.execute(
+                "UPDATE books SET progress=?, status=?, cfi=?, updated_at=? WHERE id=?",
+                (progress, status, cfi, time.time(), bid),
+            )
+            applied += 1
+        conn.commit()
+        return {"idMatched": True, "applied": applied, "missing": missing,
+                "missingTitles": miss_titles[:30]}, None
+    finally:
+        conn.close()
 
 
 def book_json(row, include_path=True):
@@ -194,6 +298,10 @@ class Handler(BaseHTTPRequestHandler):
             m = re.match(r"^/api/list-cover/(\d+)$", path)
             if m:
                 return self.api_list_cover(int(m.group(1)))
+            if path == "/api/user-id":
+                return self.api_user_id()
+            if path == "/api/progress/export":
+                return self.api_progress_export(q)
             if path == "/api/lists/export":
                 return self.send_json({"ok": True, **listslib.export_lists()})
             if path == "/api/lists":
@@ -239,6 +347,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_start_scan()
             if path == "/api/cleanup":
                 return self.api_cleanup_action()
+            if path == "/api/user-id":
+                return self.api_user_id_set()
+            if path == "/api/progress/import":
+                return self.api_progress_import()
             if path == "/api/lists/import":
                 return self.api_lists_import()
             if path == "/api/lists":
@@ -634,6 +746,44 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error_json(404, "书单不存在")
         self.send_json({"ok": True, "list": d})
 
+    def api_user_id(self):
+        conn = lib.connect()
+        uid = useridlib.get_id(conn)
+        if not uid:
+            uid = useridlib.generate()
+            useridlib.set_id(conn, uid)
+            conn.commit()
+        conn.close()
+        self.send_json({"ok": True, "id": uid, "valid": useridlib.is_valid(uid)})
+
+    def api_user_id_set(self):
+        body = self.read_body()
+        conn = lib.connect()
+        if body.get("generate"):
+            uid = useridlib.generate()
+        else:
+            uid = useridlib.normalize(body.get("id"))
+            if not useridlib.is_valid(uid):
+                conn.close()
+                return self.send_error_json(400, "ID 格式不对，必须是软件生成的 BC-XXXX-XXXX-XXXX-XXX 格式")
+        useridlib.set_id(conn, uid)
+        conn.commit()
+        conn.close()
+        self.send_json({"ok": True, "id": uid})
+
+    def api_progress_export(self, q):
+        list_arg = (q.get("list") or [""])[0]
+        payload = progress_payload(int(list_arg) if list_arg.isdigit() else None)
+        self.send_json(dict(payload, ok=True))
+
+    def api_progress_import(self):
+        body = self.read_body()
+        data = body.get("data") if isinstance(body.get("data"), dict) else body
+        res, err = apply_progress(data)
+        if err:
+            return self.send_error_json(400, err)
+        self.send_json(dict(res, ok=True))
+
     def api_lists_import(self):
         body = self.read_body()
         data = body.get("data") if isinstance(body.get("data"), dict) else body
@@ -807,6 +957,12 @@ class Handler(BaseHTTPRequestHandler):
                                                     os.path.basename(r["path"])))
                 z.writestr("书单.txt", "\n".join(manifest) + "\n")
                 z.writestr("怎么用.txt", IMPORT_HOWTO)
+                # 附上阅读进度清单：对方用户 ID 一致时能直接继承进度（PACK-FORMAT.md）
+                try:
+                    z.writestr("bookcase-progress.json",
+                               json.dumps(progress_payload(list_id), ensure_ascii=False, indent=1))
+                except Exception:
+                    pass
         except (OSError, zipfile.BadZipFile) as e:
             return self.send_error_json(500, "打包失败：%s" % e)
         self.send_json({"ok": True, "path": out, "name": os.path.basename(out),
@@ -863,6 +1019,7 @@ class Handler(BaseHTTPRequestHandler):
         os.makedirs(dest, exist_ok=True)
 
         count = 0
+        progress_data = None
         try:
             with zipfile.ZipFile(src) as z:
                 for info in z.infolist():
@@ -870,6 +1027,12 @@ class Handler(BaseHTTPRequestHandler):
                         continue
                     fn = os.path.basename(info.filename.replace("\\", "/"))
                     if not fn or fn.startswith("."):
+                        continue
+                    if fn == "bookcase-progress.json":
+                        try:
+                            progress_data = json.loads(z.read(info).decode("utf-8"))
+                        except (ValueError, UnicodeDecodeError):
+                            progress_data = None
                         continue
                     if os.path.splitext(fn)[1].lower() not in lib.FORMATS:
                         continue
@@ -885,11 +1048,22 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             return self.send_error_json(500, "解压失败：%s" % e)
 
-        if count:
-            self._start_scan()
-        self.send_json({"ok": True, "count": count, "dir": dest})
+        # 进度清单：先按现有库套一次（ID 不一致会直接返回 idMatched=False，不改动任何书）
+        progress_info = None
+        if progress_data is not None:
+            res, err = apply_progress(progress_data)
+            progress_info = dict(res, ok=True) if res is not None else {"ok": False, "error": err}
 
-    def _start_scan(self):
+        after = None
+        if progress_data is not None and progress_info and progress_info.get("idMatched"):
+            # 新导入的书要等扫描入库后才能匹配到，扫完再补一次
+            after = lambda: apply_progress(progress_data)  # noqa: E731
+
+        if count:
+            self._start_scan(after=after)
+        self.send_json({"ok": True, "count": count, "dir": dest, "progress": progress_info})
+
+    def _start_scan(self, after=None):
         if lib.SCANNER.running or not SCAN_LOCK.acquire(blocking=False):
             return False
 
@@ -898,6 +1072,11 @@ class Handler(BaseHTTPRequestHandler):
                 lib.scan()
             finally:
                 SCAN_LOCK.release()
+            if after:
+                try:
+                    after()
+                except Exception:
+                    pass
 
         threading.Thread(target=run, daemon=True).start()
         return True
