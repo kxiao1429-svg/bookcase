@@ -26,7 +26,7 @@ import userid as useridlib
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 PORT = 8765
-VERSION = "1.14.0"
+VERSION = "1.15.0"
 
 IMPORT_HOWTO = """这是「书库」分享出来的书单包。
 

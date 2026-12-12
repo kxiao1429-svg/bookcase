@@ -108,6 +108,10 @@
 
   function backAction() {
     // 给 APK 的返回手势用：关掉最上面一层，返回 true 表示已处理
+    if (!$('#guideSheet').hidden) {
+      closeGuide(true);
+      return true;
+    }
     if (!$('#idSheet').hidden) {
       closeIdSheet();
       return true;
@@ -194,7 +198,8 @@
     const open = !$('#detail').hidden || !$('#listSheet').hidden ||
       !$('#picker').hidden || !$('#newSheet').hidden || !$('#deleteSheet').hidden ||
       !$('#pdfReader').hidden || !$('#confirmSheet').hidden || !$('#transferSheet').hidden ||
-      !$('#idSheet').hidden || !$('#progressSheet').hidden || reader.active;
+      !$('#idSheet').hidden || !$('#progressSheet').hidden || !$('#guideSheet').hidden ||
+      reader.active;
     document.body.style.overflow = open ? 'hidden' : '';
   }
 
@@ -1640,6 +1645,97 @@
     }
   }
 
+  // ------------------------------------------------------------ 新手指引
+
+  const GUIDE_KEY = 'bookcase-guide-v1';
+  const GUIDE_STEPS = [
+    {
+      title: '欢迎使用书库',
+      html: '<p>书库只做一件事：把手机里的 epub / pdf 收成一个<strong>能搜、能分类、能记进度</strong>的书架。</p>' +
+        '<p>原书只读，不上传、不联网。</p>' +
+        '<p class="guide-note">下面 6 步大约 1 分钟，看完就能上手；以后想重看，去 设置 → 新手指引。</p>',
+    },
+    {
+      title: '先把书找出来',
+      html: '<p>第一次打开会请你授予「所有文件访问」，然后自动扫描 <strong>Download / Documents / Books</strong>。</p>' +
+        '<p class="guide-note">少了几本？去 设置 →「目录检查」，能看到每个目录读到多少本，漏掉的目录可以一键添加。</p>',
+    },
+    {
+      title: '书架与查找',
+      html: '<p>顶部搜索书名 / 作者，下面按状态、格式、标签筛选，也能按书名、作者、大小排序。</p>' +
+        '<p>点一本书进详情：阅读状态、标签、书单、换封面都在那里。</p>',
+    },
+    {
+      title: '书单',
+      html: '<p>在「书单」页新建书单，把书批量加进去；每个书单有自己的说明和平均进度，适合按主题或阶段读。</p>' +
+        '<p class="guide-note">书单页的「迁移」可以导出 / 导入书单，换设备不会丢。</p>',
+    },
+    {
+      title: '阅读',
+      html: '<p><strong>EPUB</strong>：应用内阅读，点屏幕左右两侧翻页；底部点一下呼出进度条，可以拖着跳转。</p>' +
+        '<p><strong>PDF</strong>：内置阅读器，点左右或横滑翻页。PDF 没有封面和页数（Android 上装不了 PDF 解析库）。</p>' +
+        '<p class="guide-note">进度会自动保存，退出再进回到原位。</p>',
+    },
+    {
+      title: '分享与换设备',
+      html: '<p>详情页「分享这本书」发原文件；书单页「分享书单」把整张书单打成一个 zip，里面带书目清单和阅读进度。</p>' +
+        '<p>对方在 设置 →「导入书单包」里导入；只有两边的<strong>用户 ID 一致</strong>，才会套用阅读进度。</p>' +
+        '<p class="guide-note">换设备时，把新设备的用户 ID 填成和旧设备一样即可。</p>',
+    },
+  ];
+
+  let guideIndex = 0;
+
+  function renderGuide() {
+    const total = GUIDE_STEPS.length;
+    const step = GUIDE_STEPS[guideIndex];
+    $('#guideBody').innerHTML = `<h3 class="guide-title">${esc(step.title)}</h3>${step.html}`;
+    $('#guideStepNo').textContent = `${guideIndex + 1} / ${total}`;
+    $('#guideDots').innerHTML = GUIDE_STEPS.map((_, i) =>
+      `<span class="guide-dot${i === guideIndex ? ' on' : ''}" data-guide-dot="${i}"></span>`).join('');
+    $$('[data-guide-dot]').forEach(dot => {
+      dot.onclick = () => { guideIndex = Number(dot.dataset.guideDot); renderGuide(); };
+    });
+    $('#guidePrev').disabled = guideIndex === 0;
+    $('#guideNext').textContent = guideIndex === total - 1 ? '开始使用' : '下一步';
+  }
+
+  function openGuide(start = 0) {
+    guideIndex = Math.max(0, Math.min(GUIDE_STEPS.length - 1, start));
+    renderGuide();
+    $('#guideSheet').hidden = false;
+    lockBody();
+  }
+
+  function closeGuide(markSeen = true) {
+    $('#guideSheet').hidden = true;
+    lockBody();
+    if (markSeen) {
+      try { localStorage.setItem(GUIDE_KEY, '1'); } catch (_) { /* 忽略 */ }
+    }
+  }
+
+  function guideStep(delta) {
+    const next = guideIndex + delta;
+    if (next < 0) return;
+    if (next >= GUIDE_STEPS.length) {
+      closeGuide(true);
+      toast('开始用吧，随时能在设置里重看指引', 2600);
+      return;
+    }
+    guideIndex = next;
+    renderGuide();
+  }
+
+  function maybeShowGuide() {
+    let seen = false;
+    try { seen = !!localStorage.getItem(GUIDE_KEY); } catch (_) { seen = false; }
+    if (seen) return;
+    setTimeout(() => {
+      if ($('#guideSheet').hidden && !reader.active) openGuide(0);
+    }, 900);
+  }
+
   // ------------------------------------------------------------ 扫描状态
 
   function updateScanUI(scan) {
@@ -2081,6 +2177,19 @@
     if (themeToggle) {
       themeToggle.onclick = () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
     }
+    // 新手指引
+    const guideBtn = $('#guideBtn');
+    if (guideBtn) guideBtn.onclick = () => openGuide(0);
+    const guideNext = $('#guideNext');
+    if (guideNext) guideNext.onclick = () => guideStep(1);
+    const guidePrev = $('#guidePrev');
+    if (guidePrev) guidePrev.onclick = () => guideStep(-1);
+    const guideSheet = $('#guideSheet');
+    if (guideSheet) {
+      guideSheet.addEventListener('click', e => {
+        if (e.target.dataset.closeGuide) closeGuide(true);
+      });
+    }
     loadUserId();
     if (window.pdfjsLib) {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/vendor/pdf.worker.min.js';
@@ -2099,6 +2208,7 @@
     } catch (e) {
       toast(`连接服务失败：${e.message}`, 4000);
     }
+    maybeShowGuide();
     setInterval(() => { if (!state.scanPoll && state.view !== 'clean') loadStats().catch(() => {}); }, 30000);
   }
 

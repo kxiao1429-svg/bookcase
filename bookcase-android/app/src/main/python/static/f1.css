@@ -383,3 +383,70 @@ main { padding: 0 18px calc(var(--nav-h) + var(--safe-b) + 24px); }
 [data-theme="light"] #topbar, [data-theme="dark"] #topbar { background: var(--bg); }
 [data-theme="light"] #bottomnav, [data-theme="dark"] #bottomnav { background: var(--bg); }
 [data-theme="light"] .toast { background: var(--text); color: var(--bg); }
+/* ---------------- 新手指引 ---------------- */
+.guide-panel {
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+}
+.guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 2px 0 2px;
+}
+.guide-stepno {
+  font-size: .7rem;
+  color: var(--muted);
+  letter-spacing: .08em;
+  font-variant-numeric: tabular-nums;
+}
+.guide-skip {
+  font-size: .76rem;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  padding: 4px 2px;
+}
+.guide-body {
+  overflow-y: auto;
+  padding: 6px 2px 2px;
+  -webkit-overflow-scrolling: touch;
+}
+.guide-title {
+  font-family: var(--serif);
+  font-size: 1.16rem;
+  font-weight: 600;
+  margin: 2px 0 12px;
+  color: var(--text);
+}
+.guide-body p {
+  font-size: .84rem;
+  line-height: 1.85;
+  color: var(--text);
+  margin: 0 0 10px;
+}
+.guide-body strong { color: var(--accent); font-weight: 600; }
+.guide-note {
+  font-size: .77rem !important;
+  color: var(--muted) !important;
+  border-left: 2px solid var(--line);
+  padding-left: 10px;
+  margin-bottom: 0 !important;
+}
+.guide-dots {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  padding: 12px 0 8px;
+}
+.guide-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--line);
+  transition: width .2s, background .2s;
+}
+.guide-dot.on { width: 18px; border-radius: 3px; background: var(--accent); }
+.guide-actions { display: flex; gap: 10px; margin-top: 2px; }
+.guide-actions .btn { flex: 1; }

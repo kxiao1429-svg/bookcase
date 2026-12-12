@@ -10,7 +10,7 @@
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <script>try{var t=localStorage.getItem('bookcase-theme')||'light';document.documentElement.dataset.theme=t;}catch(e){}</script>
 <link rel="stylesheet" href="/static/style.css?v=20">
-<link rel="stylesheet" href="/static/f1.css?v=1">
+<link rel="stylesheet" href="/static/f1.css?v=2">
 </head>
 <body>
 
@@ -168,11 +168,16 @@
         </div>
       </div>
       <div class="settings-block">
+        <h3>新手指引</h3>
+        <p class="hint">第一次打开会自动弹出；随时可以在这里再看一遍。</p>
+        <button id="guideBtn" class="btn wide">查看新手指引</button>
+      </div>
+      <div class="settings-block">
         <h3>说明</h3>
         <ul class="notes">
           <li>书库只做索引：数据库和封面存在 <code>bookcase/</code> 里，原书不动。</li>
           <li>回收站在 <code>/sdcard/Download/.bookcase-trash</code>，删除只是移进去。</li>
-          <li>EPUB 可在书库内阅读并自动记进度；PDF 会交给浏览器打开。</li>
+          <li>EPUB / PDF 都能在书库内阅读，进度自动保存；PDF 没有封面和页数。</li>
           <li>详情页里可把书移入回收站，只是搬家，能找回。</li>
           <li>浏览器菜单里「添加到主屏幕」，就能像 App 一样从桌面直接进。</li>
         </ul>
@@ -385,11 +390,29 @@
 </div>
 
 <input id="coverInput" type="file" accept="image/*" hidden>
+
+<div id="guideSheet" class="sheet guide-sheet" hidden>
+  <div class="sheet-bg" data-close-guide="1"></div>
+  <div class="sheet-panel guide-panel">
+    <div class="grabber"></div>
+    <div class="guide-head">
+      <span class="guide-stepno" id="guideStepNo">1 / 6</span>
+      <button class="guide-skip" data-close-guide="1">跳过</button>
+    </div>
+    <div class="guide-body" id="guideBody"></div>
+    <div class="guide-dots" id="guideDots"></div>
+    <div class="guide-actions">
+      <button id="guidePrev" class="btn">上一步</button>
+      <button id="guideNext" class="btn primary">下一步</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast"></div>
 
 <script src="/static/vendor/jszip.min.js"></script>
 <script src="/static/vendor/epub.min.js"></script>
 <script src="/static/vendor/pdf.min.js"></script>
-<script src="/static/app.js?v=27"></script>
+<script src="/static/app.js?v=28"></script>
 </body>
 </html>
