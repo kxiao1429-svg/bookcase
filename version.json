@@ -1,12 +1,12 @@
 {
-  "version": "1.16.0",
-  "versionCode": 17,
+  "version": "1.17.0",
+  "versionCode": 18,
   "date": "2026-12-12",
   "notes": [
-    "设置里新增「检查更新」，可以看到最新版本号和更新内容",
-    "检查更新走 GitHub Release，读不到时退回 jsDelivr 的 version.json",
-    "只在点击时联网，其他功能仍然完全离线"
+    "界面支持简体中文 / 繁體中文 / English / Русский",
+    "设置 →「语言」里切换，立即生效",
+    "新手指引、按钮、提示都做了翻译"
   ],
   "url": "https://github.com/kxiao1429-svg/bookcase/releases",
-  "apk": "https://github.com/kxiao1429-svg/bookcase/releases/download/v1.16.0/bookcase-1.16.0.apk"
+  "apk": "https://github.com/kxiao1429-svg/bookcase/releases/download/v1.17.0/bookcase-1.17.0.apk"
 }

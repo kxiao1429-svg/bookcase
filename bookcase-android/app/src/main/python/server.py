@@ -28,8 +28,8 @@ import userid as useridlib
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 PORT = 8765
-VERSION = "1.16.0"
-VERSION_CODE = 17
+VERSION = "1.17.0"
+VERSION_CODE = 18
 
 # 检查更新：GitHub 为主，jsDelivr 上的 version.json 兜底（raw.githubusercontent 国内常不通）
 UPDATE_REPO = "kxiao1429-svg/bookcase"

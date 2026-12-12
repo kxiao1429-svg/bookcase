@@ -4,6 +4,7 @@
 
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const tr = (s) => (window.BC_I18N ? window.BC_I18N.t(s) : s);
 
   const PALETTES = [
     ['#4a3a28', '#241a10'], ['#3d2d40', '#1c1420'], ['#2f4038', '#141c18'],
@@ -1693,60 +1694,40 @@
   // ------------------------------------------------------------ 新手指引
 
   const GUIDE_KEY = 'bookcase-guide-v1';
-  const GUIDE_STEPS = [
-    {
-      title: '欢迎使用书库',
-      html: '<p>书库只做一件事：把手机里的 epub / pdf 收成一个<strong>能搜、能分类、能记进度</strong>的书架。</p>' +
-        '<p>原书只读，不上传、不联网。</p>' +
-        '<p class="guide-note">下面 6 步大约 1 分钟，看完就能上手；以后想重看，去 设置 → 新手指引。</p>',
-    },
-    {
-      title: '先把书找出来',
-      html: '<p>第一次打开会请你授予「所有文件访问」，然后自动扫描 <strong>Download / Documents / Books</strong>。</p>' +
-        '<p class="guide-note">少了几本？去 设置 →「目录检查」，能看到每个目录读到多少本，漏掉的目录可以一键添加。</p>',
-    },
-    {
-      title: '书架与查找',
-      html: '<p>顶部搜索书名 / 作者，下面按状态、格式、标签筛选，也能按书名、作者、大小排序。</p>' +
-        '<p>点一本书进详情：阅读状态、标签、书单、换封面都在那里。</p>',
-    },
-    {
-      title: '书单',
-      html: '<p>在「书单」页新建书单，把书批量加进去；每个书单有自己的说明和平均进度，适合按主题或阶段读。</p>' +
-        '<p class="guide-note">书单页的「迁移」可以导出 / 导入书单，换设备不会丢。</p>',
-    },
-    {
-      title: '阅读',
-      html: '<p><strong>EPUB</strong>：应用内阅读，点屏幕左右两侧翻页；底部点一下呼出进度条，可以拖着跳转。</p>' +
-        '<p><strong>PDF</strong>：内置阅读器，点左右或横滑翻页。PDF 没有封面和页数（Android 上装不了 PDF 解析库）。</p>' +
-        '<p class="guide-note">进度会自动保存，退出再进回到原位。</p>',
-    },
-    {
-      title: '分享与换设备',
-      html: '<p>详情页「分享这本书」发原文件；书单页「分享书单」把整张书单打成一个 zip，里面带书目清单和阅读进度。</p>' +
-        '<p>对方在 设置 →「导入书单包」里导入；只有两边的<strong>用户 ID 一致</strong>，才会套用阅读进度。</p>' +
-        '<p class="guide-note">换设备时，把新设备的用户 ID 填成和旧设备一样即可。</p>',
-    },
-  ];
+  const GUIDE_COUNT = 6;
+
+  function guideSteps() {
+    const I = window.BC_I18N;
+    const out = [];
+    for (let i = 0; i < GUIDE_COUNT; i++) {
+      const g = I && I.guide ? I.guide(i) : null;
+      out.push({
+        title: g ? g.t : '',
+        html: g ? `<p>${esc(g.b)}</p><p class="guide-note">${esc(g.n)}</p>` : '',
+      });
+    }
+    return out;
+  }
 
   let guideIndex = 0;
 
   function renderGuide() {
-    const total = GUIDE_STEPS.length;
-    const step = GUIDE_STEPS[guideIndex];
+    const steps = guideSteps();
+    const total = steps.length;
+    const step = steps[guideIndex] || { title: '', html: '' };
     $('#guideBody').innerHTML = `<h3 class="guide-title">${esc(step.title)}</h3>${step.html}`;
     $('#guideStepNo').textContent = `${guideIndex + 1} / ${total}`;
-    $('#guideDots').innerHTML = GUIDE_STEPS.map((_, i) =>
+    $('#guideDots').innerHTML = steps.map((_, i) =>
       `<span class="guide-dot${i === guideIndex ? ' on' : ''}" data-guide-dot="${i}"></span>`).join('');
     $$('[data-guide-dot]').forEach(dot => {
       dot.onclick = () => { guideIndex = Number(dot.dataset.guideDot); renderGuide(); };
     });
     $('#guidePrev').disabled = guideIndex === 0;
-    $('#guideNext').textContent = guideIndex === total - 1 ? '开始使用' : '下一步';
+    $('#guideNext').textContent = guideIndex === total - 1 ? tr('开始使用') : tr('下一步');
   }
 
   function openGuide(start = 0) {
-    guideIndex = Math.max(0, Math.min(GUIDE_STEPS.length - 1, start));
+    guideIndex = Math.max(0, Math.min(GUIDE_COUNT - 1, start));
     renderGuide();
     $('#guideSheet').hidden = false;
     lockBody();
@@ -1763,7 +1744,7 @@
   function guideStep(delta) {
     const next = guideIndex + delta;
     if (next < 0) return;
-    if (next >= GUIDE_STEPS.length) {
+    if (next >= GUIDE_COUNT) {
       closeGuide(true);
       toast('开始用吧，随时能在设置里重看指引', 2600);
       return;
@@ -2221,6 +2202,16 @@
     const themeToggle = document.getElementById('themeToggle');
     if (themeToggle) {
       themeToggle.onclick = () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+    }
+    // 语言
+    const langSel = $('#langSel');
+    if (langSel) {
+      if (window.BC_I18N) langSel.value = window.BC_I18N.getLang();
+      langSel.onchange = () => {
+        if (window.BC_I18N) window.BC_I18N.setLang(langSel.value);
+        if (!$('#guideSheet').hidden) renderGuide();
+        switchView(state.view);
+      };
     }
     // 新手指引
     const guideBtn = $('#guideBtn');
