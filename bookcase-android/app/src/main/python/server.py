@@ -12,10 +12,12 @@ import mimetypes
 import os
 import re
 import socketserver
+import ssl
 import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -26,7 +28,127 @@ import userid as useridlib
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 PORT = 8765
-VERSION = "1.15.0"
+VERSION = "1.16.0"
+VERSION_CODE = 17
+
+# 检查更新：GitHub 为主，jsDelivr 上的 version.json 兜底（raw.githubusercontent 国内常不通）
+UPDATE_REPO = "kxiao1429-svg/bookcase"
+UPDATE_URLS = [
+    ("github", "https://api.github.com/repos/%s/releases/latest" % UPDATE_REPO),
+    ("jsdelivr", "https://cdn.jsdelivr.net/gh/%s@main/version.json" % UPDATE_REPO),
+]
+UPDATE_CACHE = {"at": 0.0, "data": None}
+UPDATE_TTL = 600.0
+
+
+def _version_tuple(v):
+    nums = re.findall(r"\d+", str(v or ""))
+    return tuple(int(n) for n in nums[:3]) if nums else (0,)
+
+
+def _ssl_context():
+    """优先用 certifi 的 CA 包；Windows 上系统证书在子线程里偶尔取不到（unable to get issuer）。"""
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        pass
+    try:
+        return ssl.create_default_context()
+    except Exception:
+        return None
+
+
+def _http_json(url, timeout=5.0):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Bookcase/%s" % VERSION,
+        "Accept": "application/vnd.github+json, application/json",
+    })
+    ctx = _ssl_context()
+    kwargs = {"timeout": timeout}
+    if ctx is not None:
+        kwargs["context"] = ctx
+    with urllib.request.urlopen(req, **kwargs) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _parse_update_source(kind, data):
+    """把 GitHub Release 或 version.json 统一成 {version, code, date, notes, url, apk}。"""
+    if kind == "github":
+        tag = str(data.get("tag_name") or "").lstrip("vV")
+        if not tag:
+            return None
+        apk = ""
+        for asset in data.get("assets") or []:
+            name = str(asset.get("name") or "")
+            if name.lower().endswith(".apk"):
+                apk = asset.get("browser_download_url") or ""
+                break
+        return {
+            "version": tag,
+            "code": 0,
+            "date": str(data.get("published_at") or "")[:10],
+            "notes": str(data.get("body") or "").strip()[:1500],
+            "url": data.get("html_url") or "",
+            "apk": apk,
+        }
+    ver = str(data.get("version") or "").lstrip("vV")
+    if not ver:
+        return None
+    notes = data.get("notes")
+    if isinstance(notes, list):
+        notes = "\n".join("· " + str(n) for n in notes)
+    return {
+        "version": ver,
+        "code": int(data.get("versionCode") or 0),
+        "date": str(data.get("date") or ""),
+        "notes": str(notes or "").strip()[:1500],
+        "url": data.get("url") or ("https://github.com/%s/releases" % UPDATE_REPO),
+        "apk": data.get("apk") or "",
+    }
+
+
+def check_update(force=False):
+    """返回 {ok, current, latest, hasUpdate, localAhead, source, error}；结果缓存 10 分钟。"""
+    now = time.time()
+    if not force and UPDATE_CACHE["data"] and now - UPDATE_CACHE["at"] < UPDATE_TTL:
+        return UPDATE_CACHE["data"]
+
+    latest, source, errors = None, "", []
+    for kind, url in UPDATE_URLS:
+        try:
+            parsed = _parse_update_source(kind, _http_json(url))
+            if parsed:
+                latest, source = parsed, kind
+                break
+            errors.append("%s: 内容为空" % kind)
+        except Exception as e:
+            errors.append("%s: %s" % (kind, e))
+
+    if latest is None:
+        return {"ok": False, "error": "；".join(errors) or "网络不可用"}
+
+    latest_code = int(latest.get("code") or 0)
+    if latest_code:
+        has_update = latest_code > VERSION_CODE
+        local_ahead = latest_code < VERSION_CODE
+    else:
+        lt, ct = _version_tuple(latest["version"]), _version_tuple(VERSION)
+        has_update = lt > ct
+        local_ahead = lt < ct
+
+    result = {
+        "ok": True,
+        "source": source,
+        "current": {"version": VERSION, "code": VERSION_CODE},
+        "latest": latest,
+        "hasUpdate": bool(has_update),
+        "localAhead": bool(local_ahead),
+    }
+    UPDATE_CACHE["data"] = result
+    UPDATE_CACHE["at"] = now
+    return result
+
 
 IMPORT_HOWTO = """这是「书库」分享出来的书单包。
 
@@ -313,7 +435,9 @@ class Handler(BaseHTTPRequestHandler):
                 settings = lib.load_settings()
                 return self.send_json({"roots": settings["roots"], "port": PORT,
                                        "trashDir": settings["trashDir"],
-                                       "version": VERSION})
+                                       "version": VERSION, "versionCode": VERSION_CODE})
+            if path == "/api/update-check":
+                return self.api_update_check()
             if path == "/api/roots_info":
                 return self.api_roots_info()
             m = re.match(r"^/api/share/book/(\d+)$", path)
@@ -834,6 +958,14 @@ class Handler(BaseHTTPRequestHandler):
         else:
             return self.send_error_json(400, "未知操作")
         self.send_json({"ok": ok, "message": str(msg)})
+
+    def api_update_check(self):
+        """设置页「检查更新」：查 GitHub Release，失败再退回 jsDelivr 的 version.json。"""
+        try:
+            res = check_update()
+        except Exception as e:
+            res = {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
+        self.send_json(res)
 
     def api_roots_info(self):
         """设置页的「目录检查」：每个扫描目录能不能读到、里面有多少本书，再推荐几个漏掉的目录。"""

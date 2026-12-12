@@ -1518,7 +1518,52 @@
       renderRoots();
       const ver = $('#appVersion');
       if (ver && cfg.version) ver.textContent = `Bookcase v${cfg.version} · 本地服务 127.0.0.1`;
+      const about = $('#aboutVersion');
+      if (about && cfg.version) {
+        about.textContent = `当前版本 v${cfg.version}` + (cfg.versionCode ? `（versionCode ${cfg.versionCode}）` : '');
+      }
     } catch (_) {}
+  }
+
+  // ------------------------------------------------------------ 检查更新
+
+  async function checkUpdate() {
+    const box = $('#updateResult');
+    const btn = $('#checkUpdateBtn');
+    if (!box) return;
+    box.innerHTML = '<div class="c-note">检查中…</div>';
+    if (btn) btn.disabled = true;
+    try {
+      const r = await api('/api/update-check');
+      if (!r.ok) {
+        box.innerHTML = `<div class="c-note">检查失败：${esc(r.error || '网络不可用')}</div>`;
+        return;
+      }
+      const lat = r.latest || {};
+      const cur = r.current || {};
+      if (r.hasUpdate) {
+        const notes = (lat.notes || '').trim();
+        box.innerHTML = `
+          <div class="rootrow"><span>发现新版本 <b>v${esc(lat.version)}</b>${lat.date ? `<br><small>${esc(lat.date)}</small>` : ''}</span>
+          ${lat.apk ? `<button data-open-url="${esc(lat.apk)}">去下载</button>` : ''}</div>
+          ${notes ? `<div class="update-notes">${esc(notes)}</div>` : ''}
+          ${lat.url ? `<div class="c-note" style="margin-top:6px"><a href="#" data-open-url="${esc(lat.url)}">查看完整更新日志</a></div>` : ''}`;
+      } else if (r.localAhead) {
+        box.innerHTML = `<div class="c-note">你用的是开发版 v${esc(cur.version)}，比线上发布版 v${esc(lat.version)} 新。</div>`;
+      } else {
+        box.innerHTML = `<div class="c-note">已是最新（v${esc(lat.version)}${lat.date ? '，' + esc(lat.date) : ''}）。</div>`;
+      }
+      $$('[data-open-url]', box).forEach(el => {
+        el.onclick = e => {
+          e.preventDefault();
+          window.open(el.dataset.openUrl, '_blank');
+        };
+      });
+    } catch (e) {
+      box.innerHTML = `<div class="c-note">检查失败：${esc(e.message)}</div>`;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   function renderRoots() {
@@ -2180,6 +2225,9 @@
     // 新手指引
     const guideBtn = $('#guideBtn');
     if (guideBtn) guideBtn.onclick = () => openGuide(0);
+    // 检查更新
+    const checkUpdateBtn = $('#checkUpdateBtn');
+    if (checkUpdateBtn) checkUpdateBtn.onclick = checkUpdate;
     const guideNext = $('#guideNext');
     if (guideNext) guideNext.onclick = () => guideStep(1);
     const guidePrev = $('#guidePrev');

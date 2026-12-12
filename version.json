@@ -1,0 +1,12 @@
+{
+  "version": "1.16.0",
+  "versionCode": 17,
+  "date": "2026-12-12",
+  "notes": [
+    "设置里新增「检查更新」，可以看到最新版本号和更新内容",
+    "检查更新走 GitHub Release，读不到时退回 jsDelivr 的 version.json",
+    "只在点击时联网，其他功能仍然完全离线"
+  ],
+  "url": "https://github.com/kxiao1429-svg/bookcase/releases",
+  "apk": "https://github.com/kxiao1429-svg/bookcase/releases/download/v1.16.0/bookcase-1.16.0.apk"
+}

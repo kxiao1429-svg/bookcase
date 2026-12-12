@@ -450,3 +450,16 @@ main { padding: 0 18px calc(var(--nav-h) + var(--safe-b) + 24px); }
 .guide-dot.on { width: 18px; border-radius: 3px; background: var(--accent); }
 .guide-actions { display: flex; gap: 10px; margin-top: 2px; }
 .guide-actions .btn { flex: 1; }
+
+/* ---------------- 检查更新 ---------------- */
+.update-notes {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  font-size: .78rem;
+  line-height: 1.75;
+  color: var(--muted);
+  white-space: pre-wrap;
+  max-height: 220px;
+  overflow-y: auto;
+}
